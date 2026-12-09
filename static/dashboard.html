@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Transcription Studio — TranscriptAI</title>
+    <meta name="description"
+        content="A multilingual transcription workspace with private guest history and optional accounts.">
+    <link rel="icon"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2322644d'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='20' fill='white'%3E≋%3C/text%3E%3C/svg%3E">
+    <script src="/static/theme.js"></script>
+    <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+
+<body>
+    <aside>
+        <a class="brand" href="/dashboard#studio" aria-label="TranscriptAI studio"><span
+                class="brand-icon">≋</span>TranscriptAI</a>
+        <div class="workspace">YOUR WORKSPACE</div>
+        <nav aria-label="Workspace">
+            <a class="nav active" data-view="studio" href="/dashboard#studio">◉ &nbsp; Transcription Studio</a>
+            <a class="nav" data-view="history" href="/dashboard#history">▤ &nbsp; Transcription History</a>
+            <a class="nav" id="profileNav" data-view="profile" href="/dashboard#profile" hidden>◎ &nbsp; User
+                Profile</a>
+        </nav>
+        <div class="sidebar-bottom">
+            <div class="account-summary">
+                <span class="avatar" id="accountAvatar" aria-hidden="true">◎</span>
+                <div>
+                    <b id="accountName">Guest workspace</b>
+                    <span id="accountEmail">Private to this browser</span>
+                </div>
+            </div>
+            <div class="account-controls" id="guestActions">
+                <button type="button" id="openLogin">Login</button>
+                <button type="button" id="openRegister" class="primary">Register</button>
+            </div>
+            <button id="logout" type="button" hidden>Logout</button>
+            <p id="accountStatus" role="status"></p>
+        </div>
+    </aside>
+
+    <main>
+        <header>
+            <span>Workspace <span class="slash">/</span> <span id="viewTitle">Transcription Studio</span></span>
+            <div class="header-actions">
+                <button id="themeToggle" type="button" aria-pressed="false">Dark mode</button>
+            </div>
+        </header>
+
+        <section id="studio">
+            <div class="eyebrow">YOUR VOICE, IN WRITING</div>
+            <h1>Transcription Studio</h1>
+            <p class="intro">Turn your voice into text, even when the language changes.</p>
+
+            <div class="studio-grid">
+                <article class="card recorder">
+                    <div class="card-heading">
+                        <h2>New transcription</h2><span class="tag">LIVE AUDIO</span>
+                    </div>
+                    <label for="title">Session name</label>
+                    <input id="title" maxlength="200" placeholder="Give this conversation a name">
+                    <p class="badge">Language: Auto-detect</p>
+                    <label for="microphone">Microphone</label>
+                    <select id="microphone">
+                        <option value="">System default microphone</option>
+                    </select>
+                    <meter id="inputLevel" min="0" max="1" value="0" aria-label="Microphone input level"
+                        style="width:100%;margin-top:12px"></meter>
+                    <p id="micStatus" class="fine" role="status">Input level will appear when recording starts.</p>
+                    <div class="mic-stage">
+                        <div class="mic-orbit"><svg width="32" height="40" viewBox="0 0 32 40" fill="none"
+                                aria-hidden="true">
+                                <rect x="10" y="2" width="12" height="23" rx="6" stroke="currentColor"
+                                    stroke-width="2.4" />
+                                <path d="M4 18v3a12 12 0 0024 0v-3M16 33v5M10 38h12" stroke="currentColor"
+                                    stroke-width="2.4" stroke-linecap="round" />
+                            </svg></div>
+                        <div class="timer" id="timer">00:00</div>
+                        <div id="recordState">Ready when you are</div>
+                        <div class="wave" aria-hidden="true">
+                            <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+                        </div>
+                    </div>
+                    <button class="primary" id="record">Start recording</button>
+                    <button id="pause" hidden>Pause recording</button>
+                    <button id="retry" hidden>Retry pending audio</button>
+                    <p class="fine">Allow microphone access when prompted.<br>Use headphones for clearer conversations.
+                    </p>
+                </article>
+
+                <article class="card transcript">
+                    <div class="card-heading">
+                        <h2>Live transcript</h2><span class="badge" id="saveState">No active session</span>
+                    </div>
+                    <div class="transcript-body" id="live" aria-live="polite">
+                        <div class="empty-live"><span>“</span>
+                            <h3>A space for your words</h3>
+                            <p>Start speaking and your transcript will appear here.<br>Your spoken languages are
+                                detected automatically.</p>
+                        </div>
+                    </div>
+                    <div class="transcript-footer">
+                        <span id="wordCount">0 words</span>
+                        <button id="clear" type="button" disabled>Clear text</button>
+                        <button id="editCurrent" type="button" disabled>Edit / Save</button>
+                        <button id="copy" type="button" disabled>Copy text</button>
+                        <button id="download" type="button" disabled>Download .txt</button>
+                    </div>
+                </article>
+            </div>
+
+            <div class="notice"><span>✦</span>
+                <p><b>One conversation, many languages.</b> Language is detected automatically as you speak, including
+                    mixed-language sentences. Check the microphone level if no words appear.</p>
+            </div>
+            <p id="message" role="status"></p>
+        </section>
+
+        <section id="history" hidden>
+            <div class="history-heading">
+                <div>
+                    <div class="eyebrow">SAVED IN YOUR WORKSPACE</div>
+                    <h2>Transcription history <span id="count">0</span></h2>
+                </div>
+                <button id="newText">+ Create text entry</button>
+            </div>
+            <div class="history-tools">
+                <input type="search" id="search" placeholder="Search titles and transcripts…"
+                    aria-label="Search history">
+                <span id="historySummary">Your conversations, all in one place</span>
+            </div>
+            <div id="records"></div>
+        </section>
+
+        <section id="profile" hidden>
+            <h1>User Profile</h1>
+            <p class="intro">Your account details and private workspace.</p>
+            <article class="card profile-card">
+                <span class="avatar" id="profileAvatar" aria-hidden="true"></span>
+                <dl>
+                    <dt>Full name</dt>
+                    <dd id="profileName"></dd>
+                    <dt>Email address</dt>
+                    <dd id="profileEmail"></dd>
+                </dl>
+                <p>Account transcriptions are available whenever you log in. Guest history stays private to its browser
+                    session unless you choose to transfer it.</p>
+                <button id="transferGuest" type="button">Transfer this browser’s guest history</button>
+                <p id="profileStatus" role="status"></p>
+            </article>
+        </section>
+    </main>
+
+    <dialog id="editor">
+        <form id="editForm">
+            <div class="card-heading">
+                <h2 id="editorTitle">Edit transcription</h2><button type="button" id="closeEditor"
+                    aria-label="Close editor">✕</button>
+            </div>
+            <label for="editTitle">Session name</label>
+            <input id="editTitle" required maxlength="200">
+            <label for="editText">Transcript</label>
+            <textarea id="editText" rows="12" maxlength="200000"></textarea>
+            <p id="editError" role="alert"></p>
+            <div class="dialog-actions">
+                <button type="button" id="delete">Delete entry</button>
+                <button class="primary" id="saveEdit">Save changes</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="authModal" aria-labelledby="authHeading">
+        <div class="card-heading">
+            <h2 id="authHeading">Login</h2><button id="closeAuth" type="button"
+                aria-label="Close authentication">✕</button>
+        </div>
+        <p id="authDescription">Continue in your personal workspace.</p>
+        <form id="authForm">
+            <div id="nameField" hidden>
+                <label for="authName">Full name</label>
+                <input id="authName" autocomplete="name" maxlength="100">
+            </div>
+            <label for="authEmail">Email address</label>
+            <input id="authEmail" type="email" autocomplete="email" required maxlength="254">
+            <label for="authPassword">Password</label>
+            <div class="password-field">
+                <input id="authPassword" type="password" autocomplete="current-password" minlength="8" maxlength="128"
+                    required>
+                <button type="button" data-password="authPassword" aria-label="Show password"
+                    aria-pressed="false">Show</button>
+            </div>
+            <div id="confirmField" hidden>
+                <label for="authConfirm">Confirm password</label>
+                <div class="password-field">
+                    <input id="authConfirm" type="password" autocomplete="new-password" minlength="8" maxlength="128">
+                    <button type="button" data-password="authConfirm" aria-label="Show confirm password"
+                        aria-pressed="false">Show</button>
+                </div>
+            </div>
+            <small>Use 8–128 characters.</small>
+            <label class="checkbox-label"><input id="transferOnLogin" type="checkbox">Move this browser’s guest history
+                to my account</label>
+            <p id="authMessage" role="alert"></p>
+            <button class="primary" id="authSubmit" type="submit">Login</button>
+        </form>
+        <p><span id="authSwitchLabel">New here?</span> <button class="text-button" id="authSwitch"
+                type="button">Register</button></p>
+    </dialog>
+
+    <script src="/static/app.js" defer></script>
+    <script src="/static/account.js" defer></script>
+</body>
+
+</html>

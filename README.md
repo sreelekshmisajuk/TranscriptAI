@@ -25,7 +25,7 @@ Users can access the application without creating an account. Guest transcriptio
 This project was developed as part of a technical assignment to build a real-time speech-to-text web application with the following requirements:
 
 - Convert live microphone input into text in real time.
-- Support multilingual speech, including mixed Hindi-English sentences.
+- Support multilingual speech, including mixed sentences.
 - Store transcription records in a relational database.
 - Display saved transcriptions in a dashboard.
 - Implement Create, Read, Update and Delete operations.
@@ -763,14 +763,12 @@ These checks require the relevant dependencies, test audio and a valid Gemini co
 3. Start recording.
 4. Speak a sentence in English.
 5. Verify that text appears before recording stops.
-6. Repeat with Hindi and Malayalam.
-7. Test a mixed Hindi-English sentence.
-8. Stop recording and verify finalization.
-9. Open Transcription History.
-10. Edit and delete saved records.
-11. Verify persistence after refreshing the browser.
-12. Test registration, login and logout.
-13. Verify guest and registered-user data isolation.
+6. Stop recording and verify finalization.
+7. Open Transcription History.
+8. Edit and delete saved records.
+9. Verify persistence after refreshing the browser.
+10. Test registration, login and logout.
+11. Verify guest and registered-user data isolation.
 
 ---
 

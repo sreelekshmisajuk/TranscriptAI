@@ -774,8 +774,6 @@ These checks require the relevant dependencies, test audio and a valid Gemini co
 
 ---
 
-
-
 ## Technical Highlights
 
 - Persistent WebSocket communication for live speech recognition.
@@ -791,25 +789,37 @@ These checks require the relevant dependencies, test audio and a valid Gemini co
 - Relational database ownership enforcement.
 - Automated backend and audio-processing tests.
 
+
+## Render Cloud Deployment
+
+TranscriptAI is deployed as a single Python web service on Render.
+
+**Live URL:** https://transcriptai-7gcz.onrender.com
+
+### Deployment Configuration
+
+| Setting | Value |
+|---|---|
+| Platform | Render |
+| Service Type | Web Service |
+| Runtime | Python 3.12 |
+| Branch | `main` |
+| Build Command | `pip install -r requirements.txt` |
+| Start Command | `python -m uvicorn app:app --host 0.0.0.0 --port $PORT` |
+| Health Check Path | `/api/health` |
+| Database | SQLite (`data/transcriptions.db`) |
+
+### Environment Variables
+
+Configure these in the Render service dashboard:
+
+```dotenv
+TRANSCRIPTION_PROVIDER=gemini
+GEMINI_API_KEY=gemini_api_key_here
+GEMINI_MODEL=gemini-3.5-transcribe-live
+GEMINI_REPAIR_MODEL=gemini-3.5-flash-lite
+DATABASE_PATH=data/transcriptions.db
+PYTHON_VERSION=3.12.10
+
 ---
-
-## Railway Cloud Deployment
-
-TranscriptAI is configured for single-service Railway deployment using [railway.toml](railway.toml) (`RAILPACK`) and [.python-version](.python-version) (`3.12`) with persistent SQLite storage.
-
-1. **Dependencies:** `requirements.txt` contains the lean cloud runtime (FastAPI, Uvicorn, WebSockets, SQLite, Gemini Live). Install `requirements-whisper.txt` locally only when using the optional `faster-whisper` provider or `fetch_speech_samples.py`.
-2. **Persistent Volume:** Attach a Railway Volume mounted at `/data` so SQLite (`transcripts`, `users`, `sessions`, `guest_sessions`, `guest_usage`, `chunks`) persists across redeployments.
-3. **Environment Variables:**
-   - `TRANSCRIPTION_PROVIDER=gemini`
-   - `GEMINI_API_KEY=<your_api_key>`
-   - `GEMINI_MODEL=gemini-3.5-transcribe-live`
-   - `GEMINI_REPAIR_MODEL=gemini-3.5-flash-lite`
-   - `DATABASE_PATH=/data/transcriptions.db`
-   - `RAILPACK_PYTHON_VERSION=3.12`
-4. **Start Command & Health Check:** Configured in `railway.toml` as `python -m uvicorn app:app --host 0.0.0.0 --port $PORT` with `/api/health` (`120s` timeout, `ON_FAILURE` restart policy, 1 replica).
-5. **HTTPS Reverse Proxy & Guest Safeguards:** `X-Forwarded-Proto: https` is honored for `Secure` session cookies alongside same-origin checks. Public guest usage limits are enforced via `GUEST_MAX_TRANSCRIPTS` (`50`), `GUEST_MAX_LIVE_SECONDS` (`180`), `GUEST_DAILY_AUDIO_SECONDS` (`900`), and `GUEST_SESSION_RATE_LIMIT` (`120`/hr per IP).
-
----
-
-
 

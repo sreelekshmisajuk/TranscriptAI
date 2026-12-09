@@ -824,9 +824,6 @@ DATABASE_PATH=data/transcriptions.db
 PYTHON_VERSION=3.12.10
 ```
 
-### HTTPS Reverse Proxy & Guest Safeguards
-
-`X-Forwarded-Proto: https` is honored for `Secure` session cookies alongside same-origin checks (`wss://` is selected automatically over HTTPS). Public guest usage limits are enforced via `GUEST_MAX_TRANSCRIPTS` (`50`), `GUEST_MAX_LIVE_SECONDS` (`180`), `GUEST_DAILY_AUDIO_SECONDS` (`900`), and `GUEST_SESSION_RATE_LIMIT` (`120`/hr per IP).
 
 ---
 

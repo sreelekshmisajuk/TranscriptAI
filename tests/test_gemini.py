@@ -236,3 +236,53 @@ def test_guest_live_duration_and_daily_quota(tmp_path, monkeypatch):
         err_ev = ws.receive_json()
         assert err_ev['type'] == 'error'
         assert 'daily live transcription limit' in err_ev['message']
+
+
+def test_repaired_final_persists_and_quiet_interim_sends_trailing_silence(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, 'DB', tmp_path / 'repair_live.db')
+    monkeypatch.setattr(app, 'PROVIDER', 'gemini')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-secret')
+
+    async def fake_repair(text, api_key, model=None):
+        return text.replace('ഇന്റർവ്യൂ', 'interview')
+
+    monkeypatch.setattr(gemini_live, 'restore_native_scripts', fake_repair)
+    sent = []
+
+    class Upstream:
+        def __init__(self):
+            self.events = asyncio.Queue()
+        async def send(self, raw):
+            event = json.loads(raw)
+            sent.append(event)
+            if event['realtimeInput'].get('audio', {}).get('data') and len(sent) == 1:
+                await self.events.put({'serverContent': {'interimInputTranscription': {'text': 'ഇന്ന്'}}})
+            if event['realtimeInput'].get('audioStreamEnd'):
+                await self.events.put({'serverContent': {'inputTranscription': {'text': 'ഇന്ന് എനിക്ക് ഒരു ഇന്റർവ്യൂ ഉണ്ട്.'}, 'generationComplete': True}})
+        def __aiter__(self):
+            return self
+        async def __anext__(self):
+            return json.dumps(await self.events.get())
+        async def close(self):
+            pass
+
+    async def fake_open(*args):
+        return Upstream()
+    monkeypatch.setattr(gemini_live, 'open_session', fake_open)
+
+    client = TestClient(app.app)
+    assert client.get('/dashboard').status_code == 200
+    record_id = client.post('/api/transcripts', json={'title': 'Repair live'}).json()['id']
+    with client.websocket_connect(f'/api/transcripts/{record_id}/live') as ws:
+        assert ws.receive_json()['type'] == 'ready'
+        ws.send_bytes(bytes(3200))
+        assert ws.receive_json()['type'] == 'interim'
+        ws.send_json({'type': 'stop'})
+        assert ws.receive_json()['type'] == 'final'
+        done_ev = ws.receive_json()
+        assert done_ev['type'] == 'done'
+        assert done_ev['record']['text'] == 'ഇന്ന് എനിക്ക് ഒരു interview ഉണ്ട്.'
+    assert any(
+        ev['realtimeInput'].get('audio', {}).get('data') and len(ev['realtimeInput']['audio']['data']) > 10000
+        for ev in sent
+    )

@@ -210,8 +210,8 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                         updated = await run_in_threadpool(persist_final, repaired)
                         if pending_text.empty():
                             record['text'] = updated['text']
-                        if repaired != text and not stopped.is_set():
-                            await forward_text('final', record=dict(updated), persisted=True)
+                            if repaired != text and not stopped.is_set():
+                                await forward_text('final', record=dict(updated), persisted=True)
                     finally:
                         pending_text.task_done()
 
@@ -231,7 +231,7 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                 already_complete = final_turn.is_set() and last_speech_frame <= completed_frames
                 if not already_complete:
                     final_turn.clear()
-                    if audible_frames > 0:
+                    if audible_frames > 0 or interims > 0:
                         # Give Gemini VAD a brief trailing silence cushion before closing
                         # without inflating recorded duration metrics.
                         await upstream.send(json.dumps({'realtimeInput': {'audio': {

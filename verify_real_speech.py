@@ -68,6 +68,7 @@ async def run_case(http, name, samples):
 async def main():
     samples = json.loads((ROOT/'sources.json').read_text(encoding='utf-8'))
     async with httpx.AsyncClient(base_url='http://127.0.0.1:8000',trust_env=False,timeout=30) as http:
+        (await http.get('/api/auth/session')).raise_for_status()
         results=[]
         for sample in samples:
             results.append(await run_case(http,sample['language'],[sample]))

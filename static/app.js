@@ -182,8 +182,8 @@ async function startGemini(){
           preConnectBuffer=[];resolve();
         }
         if(data.type==='audio_status'){debug('audio_status',{seconds:data.seconds,peak:data.peak});}
-        if(data.type==='interim'){if(data.text?.trim())livePreview=data.text;const combined=[current.text,livePreview].filter(Boolean).join(' ');renderText(combined||(recording||starting?'Listening for your words…':''));$('saveState').textContent='Live preview · not yet saved';}
-        if(data.type==='final'){livePreview='';showTranscript(data.record);$('saveState').textContent=data.persisted===false?'Saving transcript…':paused?'Saved · paused':'Saved · listening';}
+        if(data.type==='interim'){if(data.text?.trim())livePreview=data.text;const combined=[current.text,livePreview].filter(Boolean).join(' ');if(combined)renderText(combined);else{renderText('');$('live').textContent=recording||starting?'Listening for your words…':'';}$('saveState').textContent='Live preview · not yet saved';}
+        if(data.type==='final'){if(data.persisted===true){current=data.record;const combined=[current.text,livePreview].filter(Boolean).join(' ');if(combined)renderText(combined);else showTranscript(current);}else{livePreview='';showTranscript(data.record);}$('saveState').textContent=data.persisted===false?'Saving transcript…':paused?'Saved · paused':'Saved · listening';}
         if(data.type==='warning'){sessionWarning=true;message(data.message);}
         if(data.type==='done'){showTranscript(data.record);if(livePreview){renderText([current.text,livePreview].filter(Boolean).join(' '));message('The final phrase is an unsaved preview. Copy it from the displayed text before starting another recording.');}$('saveState').textContent=livePreview?'Final phrase not saved':sessionWarning?'Saved with warning':data.record.text?'Saved to history':'No speech captured';void finishGemini();}
         if(data.type==='error'){clearTimeout(timeout);message(data.message);$('saveState').textContent='Connection failed';reject(new Error(data.message));void finishGemini();}

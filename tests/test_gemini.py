@@ -186,3 +186,53 @@ def test_restore_native_scripts_repairs_and_falls_back(monkeypatch):
         assert await gemini_live.restore_native_scripts('ഇന്ന് നല്ല ദിവസമാണ്.', 'k') == 'ഇന്ന് നല്ല ദിവസമാണ്.'
 
     asyncio.run(run())
+
+
+def test_guest_live_duration_and_daily_quota(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, 'DB', tmp_path / 'guest_quota.db')
+    monkeypatch.setattr(app, 'PROVIDER', 'gemini')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-secret')
+    monkeypatch.setenv('GUEST_MAX_LIVE_SECONDS', '1')
+    monkeypatch.setenv('GUEST_DAILY_AUDIO_SECONDS', '1')
+    async def passthrough(text, api_key, model=None):
+        return text
+    monkeypatch.setattr(gemini_live, 'restore_native_scripts', passthrough)
+
+    class Upstream:
+        def __init__(self):
+            self.events = asyncio.Queue()
+        async def send(self, raw):
+            event = json.loads(raw)
+            if event['realtimeInput'].get('audioStreamEnd'):
+                await self.events.put({'serverContent': {'inputTranscription': {'text': 'hello'}, 'generationComplete': True}})
+        def __aiter__(self):
+            return self
+        async def __anext__(self):
+            return json.dumps(await self.events.get())
+        async def close(self):
+            pass
+
+    async def fake_open(*args):
+        return Upstream()
+    monkeypatch.setattr(gemini_live, 'open_session', fake_open)
+
+    client = TestClient(app.app)
+    assert client.get('/dashboard').status_code == 200
+    first_id = client.post('/api/transcripts', json={'title': 'Quota 1'}).json()['id']
+    with client.websocket_connect(f'/api/transcripts/{first_id}/live') as ws:
+        assert ws.receive_json()['type'] == 'ready'
+        ws.send_bytes(bytes(32000))
+        final_ev = ws.receive_json()
+        assert final_ev['type'] == 'final'
+        warn_ev = ws.receive_json()
+        assert warn_ev['type'] == 'warning'
+        assert 'duration limit' in warn_ev['message']
+        done_ev = ws.receive_json()
+        assert done_ev['type'] == 'done'
+        assert done_ev['record']['text'] == 'hello'
+
+    second_id = client.post('/api/transcripts', json={'title': 'Quota 2'}).json()['id']
+    with client.websocket_connect(f'/api/transcripts/{second_id}/live') as ws:
+        err_ev = ws.receive_json()
+        assert err_ev['type'] == 'error'
+        assert 'daily live transcription limit' in err_ev['message']

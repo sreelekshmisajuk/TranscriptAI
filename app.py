@@ -48,7 +48,10 @@ async def prevent_stale_frontend(request, call_next):
             if not owner:
                 if protected:
                     return JSONResponse({'detail': 'Your session expired. Refresh the dashboard to start a new guest session.'}, status_code=401)
-                owner, guest_token = ensure_guest(conn, request)
+                try:
+                    owner, guest_token = ensure_guest(conn, request)
+                except HTTPException as exc:
+                    return JSONResponse({'detail': exc.detail}, status_code=exc.status_code)
             request.state.user = owner
             match = re.match(r'^/api/transcripts/(\d+)(?:/|$)', path)
             if match and not conn.execute(f'SELECT 1 FROM transcripts WHERE id=? AND {owner_column(owner)}=?', (int(match[1]), owner['id'])).fetchone():
@@ -79,6 +82,7 @@ def database():
         if 'guest_id' not in {row['name'] for row in conn.execute('PRAGMA table_info(transcripts)')}:
             conn.execute('ALTER TABLE transcripts ADD COLUMN guest_id INTEGER')
         conn.execute('CREATE TABLE IF NOT EXISTS guest_sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, expires REAL NOT NULL)')
+        conn.execute('CREATE TABLE IF NOT EXISTS guest_usage (guest_id INTEGER PRIMARY KEY REFERENCES guest_sessions(id) ON DELETE CASCADE, audio_seconds REAL NOT NULL DEFAULT 0, window_started REAL NOT NULL DEFAULT 0)')
         conn.execute('CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires REAL NOT NULL)')
         yield conn
@@ -156,6 +160,11 @@ def list_records(request: Request, q: str = ""):
 @app.post("/api/transcripts", status_code=201)
 def create_record(value: Transcript, request: Request):
     with database() as conn:
+        if request.state.user.get('guest'):
+            max_guest_transcripts = int(os.getenv('GUEST_MAX_TRANSCRIPTS', '50'))
+            count = conn.execute('SELECT COUNT(*) FROM transcripts WHERE guest_id=?', (request.state.user['id'],)).fetchone()[0]
+            if count >= max_guest_transcripts:
+                raise HTTPException(429, f'Guest workspace limit ({max_guest_transcripts} transcriptions) reached. Delete old entries or create an account.')
         cursor = conn.execute(f"INSERT INTO transcripts(title,text,language,{owner_column(request.state.user)}) VALUES(?,?,?,?)",
                               (value.title.strip() or "Untitled session", value.text, value.language, request.state.user['id']))
         return get_record(conn, cursor.lastrowid)

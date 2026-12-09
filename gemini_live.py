@@ -95,8 +95,28 @@ async def restore_native_scripts(text, api_key, model=None):
         return text
 
 
+def _guest_quota_exceeded(conn, guest_id, daily_limit):
+    if daily_limit <= 0:
+        return False
+    row = conn.execute('SELECT audio_seconds, window_started FROM guest_usage WHERE guest_id=?', (guest_id,)).fetchone()
+    return bool(row and time.time() - row['window_started'] < 86400 and row['audio_seconds'] >= daily_limit)
+
+
+def _record_guest_audio(conn, guest_id, audio_seconds):
+    if not audio_seconds:
+        return
+    now = time.time()
+    row = conn.execute('SELECT audio_seconds, window_started FROM guest_usage WHERE guest_id=?', (guest_id,)).fetchone()
+    if not row or now - row['window_started'] >= 86400:
+        conn.execute('INSERT OR REPLACE INTO guest_usage(guest_id, audio_seconds, window_started) VALUES(?,?,?)',
+                     (guest_id, audio_seconds, now))
+    else:
+        conn.execute('UPDATE guest_usage SET audio_seconds=audio_seconds+? WHERE guest_id=?', (audio_seconds, guest_id))
+
+
 def register_live_routes(app, database, get_record, provider, model, session_owner):
     active = {}
+    active_guests = {}
 
     @app.websocket('/api/transcripts/{record_id}/live')
     async def live(browser: WebSocket, record_id: int):
@@ -104,11 +124,14 @@ def register_live_routes(app, database, get_record, provider, model, session_own
         if origin and urlparse(origin).netloc != browser.headers.get('host'):
             await browser.close(code=1008)
             return
-        def authorized():
+        def authorize_owner():
             with database() as conn:
                 user = session_owner(conn, browser.cookies)
-                return bool(user and conn.execute(f'SELECT 1 FROM transcripts WHERE id=? AND {owner_column(user)}=?', (record_id, user['id'])).fetchone())
-        if not await run_in_threadpool(authorized):
+                if not user or not conn.execute(f'SELECT 1 FROM transcripts WHERE id=? AND {owner_column(user)}=?', (record_id, user['id'])).fetchone():
+                    return None
+                return user
+        owner = await run_in_threadpool(authorize_owner)
+        if not owner:
             await browser.close(code=1008)
             return
         await browser.accept()
@@ -116,11 +139,29 @@ def register_live_routes(app, database, get_record, provider, model, session_own
             await browser.send_json({'type': 'error', 'message': 'Gemini is not configured. Check the backend .env file.'})
             await browser.close(code=1008)
             return
+        is_guest = bool(owner.get('guest'))
+        guest_id = owner['id'] if is_guest else None
+        max_guest_seconds = int(os.getenv('GUEST_MAX_LIVE_SECONDS', '180'))
+        daily_guest_seconds = int(os.getenv('GUEST_DAILY_AUDIO_SECONDS', '900'))
+        if is_guest:
+            if guest_id in active_guests:
+                await browser.send_json({'type': 'error', 'message': 'Only one live recording is allowed at a time for a guest session.'})
+                await browser.close(code=1008)
+                return
+            def check_quota():
+                with database() as conn:
+                    return _guest_quota_exceeded(conn, guest_id, daily_guest_seconds)
+            if await run_in_threadpool(check_quota):
+                await browser.send_json({'type': 'error', 'message': 'Guest daily live transcription limit reached. Create an account or sign in to continue.'})
+                await browser.close(code=1008)
+                return
         if record_id in active:
             await browser.close(code=1008)
             return
         token = object()
         active[record_id] = token
+        if is_guest:
+            active_guests[guest_id] = token
         upstream = None
         tasks = []
         total_bytes = 0
@@ -134,6 +175,7 @@ def register_live_routes(app, database, get_record, provider, model, session_own
         timed_out = False
         raw_rms_peak = None
         ac_rms_peak = None
+        guest_limit_hit = False
         revision = 0
         first_audio_at = None
         first_text_at = None
@@ -184,13 +226,32 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                 last_update_at = now
                 await browser.send_json({'type': kind, 'revision': revision, 'timing': timing, **payload})
 
+            async def finalize_upstream():
+                nonlocal timed_out
+                already_complete = final_turn.is_set() and last_speech_frame <= completed_frames
+                if not already_complete:
+                    final_turn.clear()
+                    if audible_frames > 0:
+                        # Give Gemini VAD a brief trailing silence cushion before closing
+                        # without inflating recorded duration metrics.
+                        await upstream.send(json.dumps({'realtimeInput': {'audio': {
+                            'mimeType': 'audio/pcm;rate=16000',
+                            'data': base64.b64encode(bytes(12800)).decode('ascii')}}}))
+                await upstream.send(json.dumps({'realtimeInput': {'audioStreamEnd': True}}))
+                try:
+                    if not already_complete:
+                        wait_seconds = 5 if (audible_frames == 0 and interims == 0) else 15
+                        await asyncio.wait_for(final_turn.wait(), wait_seconds)
+                except asyncio.TimeoutError:
+                    timed_out = True
+
             async def send_audio():
-                nonlocal total_bytes, frames, peak, first_audio_at, last_speech_frame, rms_peak, audible_frames, timed_out, raw_rms_peak, ac_rms_peak
+                nonlocal total_bytes, frames, peak, first_audio_at, last_speech_frame, rms_peak, audible_frames, raw_rms_peak, ac_rms_peak, guest_limit_hit
                 while True:
                     event = await browser.receive()
                     if event['type'] == 'websocket.disconnect':
                         raise WebSocketDisconnect()
-                    if not await run_in_threadpool(authorized):
+                    if not await run_in_threadpool(authorize_owner):
                         raise ProviderFailure('This session has ended. Refresh the dashboard before recording again.')
                     audio = event.get('bytes')
                     if audio is not None:
@@ -209,6 +270,11 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                         await upstream.send(json.dumps({'realtimeInput': {'audio': {
                             'mimeType': 'audio/pcm;rate=16000',
                             'data': base64.b64encode(audio).decode('ascii')}}}))
+                        if is_guest and max_guest_seconds > 0 and total_bytes / 32000 >= max_guest_seconds:
+                            guest_limit_hit = True
+                            stopped.set()
+                            await finalize_upstream()
+                            return
                         if frames % 20 == 0:
                             log.info('live session=%s forwarded_frames=%s seconds=%.1f peak=%.4f rms_peak=%.4f audible_frames=%s', record_id, frames, total_bytes / 32000, peak, rms_peak, audible_frames)
                             await browser.send_json({'type': 'audio_status', 'seconds': round(total_bytes / 32000, 1), 'peak': round(peak, 4)})
@@ -224,25 +290,7 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                         stopped.set()
                         raw_rms_peak = payload.get('raw_rms_peak')
                         ac_rms_peak = payload.get('ac_rms_peak')
-                        # Silence after a completed turn does not cause Gemini to emit
-                        # another completion. Never wait 15s for that nonexistent turn.
-                        # This level check only reuses completion; all audio was sent.
-                        already_complete = final_turn.is_set() and last_speech_frame <= completed_frames
-                        if not already_complete:
-                            final_turn.clear()
-                            if audible_frames > 0:
-                                # Give Gemini VAD a brief trailing silence cushion before closing
-                                # without inflating recorded duration metrics.
-                                await upstream.send(json.dumps({'realtimeInput': {'audio': {
-                                    'mimeType': 'audio/pcm;rate=16000',
-                                    'data': base64.b64encode(bytes(12800)).decode('ascii')}}}))
-                        await upstream.send(json.dumps({'realtimeInput': {'audioStreamEnd': True}}))
-                        try:
-                            if not already_complete:
-                                wait_seconds = 5 if (audible_frames == 0 and interims == 0) else 15
-                                await asyncio.wait_for(final_turn.wait(), wait_seconds)
-                        except asyncio.TimeoutError:
-                            timed_out = True
+                        await finalize_upstream()
                         return
 
             async def receive_text():
@@ -291,12 +339,17 @@ def register_live_routes(app, database, get_record, provider, model, session_own
             pending_text.put_nowait(None)
             await writer
             def save_duration():
+                seconds = total_bytes / 32000
                 with database() as conn:
-                    conn.execute('UPDATE transcripts SET duration=duration+? WHERE id=?', (total_bytes / 32000, record_id))
+                    conn.execute('UPDATE transcripts SET duration=duration+? WHERE id=?', (seconds, record_id))
+                    if is_guest:
+                        _record_guest_audio(conn, guest_id, seconds)
                     return get_record(conn, record_id)
             saved = await run_in_threadpool(save_duration)
             total_bytes = 0
-            if not finals:
+            if guest_limit_hit:
+                await browser.send_json({'type': 'warning', 'message': 'Guest recording duration limit reached. Finalized text is saved; create an account for longer sessions.'})
+            elif not finals:
                 quiet_input = (
                     rms_peak < .003
                     or (raw_rms_peak is not None and raw_rms_peak < .0005)
@@ -314,6 +367,8 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                 await browser.send_json({'type': 'warning', 'message': 'Finalization timed out. Saved text is retained; the final phrase may be incomplete.'})
             if active.get(record_id) is token:
                 active.pop(record_id)
+            if is_guest and active_guests.get(guest_id) is token:
+                active_guests.pop(guest_id)
             await browser.send_json({'type': 'done', 'record': saved})
         except WebSocketDisconnect:
             pass
@@ -336,13 +391,18 @@ def register_live_routes(app, database, get_record, provider, model, session_own
                 await asyncio.gather(tasks[2], return_exceptions=True)
             if total_bytes:
                 def save_remaining_duration():
+                    seconds = total_bytes / 32000
                     with database() as conn:
-                        conn.execute('UPDATE transcripts SET duration=duration+? WHERE id=?', (total_bytes / 32000, record_id))
+                        conn.execute('UPDATE transcripts SET duration=duration+? WHERE id=?', (seconds, record_id))
+                        if is_guest:
+                            _record_guest_audio(conn, guest_id, seconds)
                 await run_in_threadpool(save_remaining_duration)
             if upstream is not None:
                 await upstream.close()
             if active.get(record_id) is token:
                 active.pop(record_id)
+            if is_guest and active_guests.get(guest_id) is token:
+                active_guests.pop(guest_id)
             log.info('live session=%s closed frames=%s finals=%s interims=%s peak=%.4f rms_peak=%.4f raw_rms_peak=%s ac_rms_peak=%s audible_frames=%s timed_out=%s', record_id, frames, finals, interims, peak, rms_peak, raw_rms_peak, ac_rms_peak, audible_frames, timed_out)
             try:
                 await browser.close()

@@ -145,3 +145,24 @@ def test_guest_schema_upgrade_preserves_legacy_rows(tmp_path, monkeypatch):
         assert conn.execute('SELECT password_hash FROM users WHERE id=7').fetchone()[0]=='unchanged-hash'
     with app.database() as conn:
         assert conn.execute('SELECT count(*) FROM transcripts').fetchone()[0]==1
+
+
+def test_proxy_https_cookies_and_guest_transcript_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, 'DB', tmp_path / 'limits.db')
+    monkeypatch.setenv('GUEST_MAX_TRANSCRIPTS', '2')
+    http_client = TestClient(app.app)
+    proxied_dash = http_client.get('/dashboard', headers={'x-forwarded-proto': 'https'})
+    assert proxied_dash.status_code == 200
+    assert 'Secure' in proxied_dash.headers['set-cookie']
+
+    client = TestClient(app.app, base_url='https://testserver')
+    assert client.get('/dashboard').status_code == 200
+    assert client.post('/api/transcripts', json={'title': 'One'}).status_code == 201
+    assert client.post('/api/transcripts', json={'title': 'Two'}).status_code == 201
+    limited = client.post('/api/transcripts', json={'title': 'Three'})
+    assert limited.status_code == 429
+    login(client)
+    login_res = client.post('/api/auth/login', json={'email':'guest-account@example.com','password':'test-password'})
+    assert login_res.status_code == 200
+    assert 'Secure' in login_res.headers['set-cookie']
+    assert client.post('/api/transcripts', json={'title': 'Account entry'}).status_code == 201

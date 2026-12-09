@@ -1,13 +1,44 @@
 """Password accounts and revocable, opaque database sessions."""
 import hashlib
 import hmac
+import os
 import secrets
 import sqlite3
+import threading
 import time
 from urllib.parse import urlparse
 from fastapi import HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
+
+
+_guest_rate_lock = threading.Lock()
+_guest_rate_windows = {}
+
+
+def is_https(request):
+    proto = request.headers.get('x-forwarded-proto', '').split(',')[0].strip().lower()
+    return request.url.scheme == 'https' or proto == 'https'
+
+
+def client_ip(request):
+    forwarded = request.headers.get('x-forwarded-for', '').split(',')[0].strip()
+    return forwarded or (request.client.host if request.client else 'unknown')
+
+
+def _check_guest_rate(request):
+    limit = int(os.getenv('GUEST_SESSION_RATE_LIMIT', '120'))
+    if limit <= 0:
+        return
+    ip = client_ip(request)
+    now = time.time()
+    with _guest_rate_lock:
+        timestamps = [ts for ts in _guest_rate_windows.get(ip, ()) if now - ts < 3600]
+        if len(timestamps) >= limit:
+            _guest_rate_windows[ip] = timestamps
+            raise HTTPException(429, 'Too many guest sessions from this network. Please wait or sign in.')
+        timestamps.append(now)
+        _guest_rate_windows[ip] = timestamps
 
 
 def same_origin(request):
@@ -49,6 +80,7 @@ def ensure_guest(conn, request):
     guest = session_guest(conn, request.cookies.get('transcriptai_guest'))
     if guest:
         return guest, None
+    _check_guest_rate(request)
     token = secrets.token_urlsafe(32)
     cursor = conn.execute('INSERT INTO guest_sessions(token_hash,expires) VALUES(?,?)',
                           (hashlib.sha256(token.encode()).hexdigest(), time.time() + 86400 * 30))
@@ -57,7 +89,7 @@ def ensure_guest(conn, request):
 
 def set_guest_cookie(response, request, token):
     if token:
-        response.set_cookie('transcriptai_guest', token, httponly=True, secure=request.url.scheme == 'https',
+        response.set_cookie('transcriptai_guest', token, httponly=True, secure=is_https(request),
                             samesite='lax', max_age=86400 * 30, path='/')
 
 
@@ -124,7 +156,7 @@ def register_auth(app, database, root):
             conn.execute('DELETE FROM sessions WHERE expires<=?', (time.time(),))
             conn.execute('INSERT INTO sessions VALUES(?,?,?)', (hashlib.sha256(token.encode()).hexdigest(), row['id'], time.time()+86400))
         response = JSONResponse({'message': 'Signed in', 'user': {'id': row['id'], 'name': row['name'], 'email': row['email']}})
-        response.set_cookie('transcriptai_session', token, httponly=True, secure=request.url.scheme == 'https', samesite='lax', max_age=86400, path='/')
+        response.set_cookie('transcriptai_session', token, httponly=True, secure=is_https(request), samesite='lax', max_age=86400, path='/')
         return response
 
     @app.get('/api/auth/me')
